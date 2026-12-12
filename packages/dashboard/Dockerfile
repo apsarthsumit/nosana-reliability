@@ -4,7 +4,6 @@ ENV CI=true
 
 WORKDIR /app
 
-# Enable pnpm
 RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
 
 # Copy root manifest files and package manifests for layer caching
@@ -12,19 +11,15 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/backend/package.json ./packages/backend/
 COPY packages/dashboard/package.json ./packages/dashboard/
 
-# Install dependencies for dashboard workspace
 RUN pnpm install --frozen-lockfile --filter @nosana-reliability/dashboard...
 
-# Copy dashboard source files
 COPY packages/dashboard ./packages/dashboard
 
-# Ensure public directory exists so COPY step in runner does not fail if empty or missing
+# The runner stage copies public/, so make sure it exists
 RUN mkdir -p packages/dashboard/public
 
-# Build Next.js application
 RUN pnpm --filter @nosana-reliability/dashboard build
 
-# Final runner stage
 FROM node:22-bookworm-slim AS runner
 
 ENV NODE_ENV=production

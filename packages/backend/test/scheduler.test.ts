@@ -35,7 +35,7 @@ const baseConfig = {
 };
 
 describe("canary scheduler", () => {
-  it("respects hourly rate limit using pre-inserted canary_runs", async () => {
+  it("respects the hourly rate limit using stored submissions", async () => {
     const db = openDb(":memory:");
     const nowMs = 1_700_000_000_000;
     const config = { ...baseConfig, maxCanariesPerHour: 3 };

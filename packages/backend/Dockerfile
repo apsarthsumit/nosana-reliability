@@ -4,10 +4,9 @@ ENV CI=true
 
 WORKDIR /app
 
-# Install native build tools for compiling better-sqlite3 if needed
+# Build tools for compiling better-sqlite3
 RUN apt-get update && apt-get install -y python3 make g++ && rm -rf /var/lib/apt/lists/*
 
-# Enable pnpm
 RUN corepack enable && corepack prepare pnpm@11.20.0 --activate
 
 # Copy root manifest files and package manifests for layer caching
@@ -15,19 +14,15 @@ COPY package.json pnpm-workspace.yaml pnpm-lock.yaml tsconfig.base.json ./
 COPY packages/backend/package.json ./packages/backend/
 COPY packages/dashboard/package.json ./packages/dashboard/
 
-# Install dependencies for backend workspace
 RUN pnpm install --frozen-lockfile --filter @nosana-reliability/backend...
 
-# Copy backend source files
 COPY packages/backend ./packages/backend
 
-# Build TypeScript to dist
 RUN pnpm --filter @nosana-reliability/backend build
 
 # Prune devDependencies to keep only production dependencies in node_modules
 RUN pnpm install --prod --frozen-lockfile --filter @nosana-reliability/backend...
 
-# Final runner stage
 FROM node:22-bookworm-slim AS runner
 
 ENV NODE_ENV=production

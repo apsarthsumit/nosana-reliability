@@ -2,7 +2,7 @@
   "name": "nosana-reliability",
   "private": true,
   "version": "0.1.0",
-  "description": "Canary-based reliability scoreboard and fallback router for Nosana hosts",
+  "description": "Canary-based reliability scoreboard and market-level fallback router for Nosana GPU hosts",
   "license": "MIT",
   "packageManager": "pnpm@11.20.0",
   "engines": { "node": ">=22" },

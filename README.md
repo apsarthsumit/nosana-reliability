@@ -29,8 +29,8 @@ Keep the limits low for the first run.
    ROUTER_API_TOKEN=change-me-to-a-long-random-secret
    CANARY_INTERVAL_MINUTES=30
    MAX_CANARIES_PER_HOUR=2
-   # Probing one PREMIUM market first is a good idea:
-   # CANARY_MARKETS=your-premium-market-slug
+   # Optional: probe a single market while testing
+   # CANARY_MARKETS=your-market-slug
    ```
 
 2. Start the backend with `pnpm install && pnpm dev:backend`, or use `docker compose up -d --build`. `pnpm dev:backend` reads `.env` from the repo root. With an API key set, the scheduler runs one tick about 2 seconds after startup and then every `CANARY_INTERVAL_MINUTES`. Look for `canary submitted` and `canary finished` in the logs.

@@ -4,7 +4,7 @@ import { countCanariesSince, getHost, openDb, recordCanaryRun, recordCanarySubmi
 
 const base = { market: "mkt1", gpuType: "NVIDIA 5070", error: null, jobId: "job1", durationMs: 1000 };
 
-test("schema creates the three required tables", () => {
+test("schema creates the four tables", () => {
   const db = openDb(":memory:");
   const names = (db.prepare(`SELECT name FROM sqlite_master WHERE type='table'`).all() as { name: string }[]).map((r) => r.name);
   for (const t of ["hosts", "canary_runs", "host_scores", "canary_submissions"]) assert.ok(names.includes(t), t);
