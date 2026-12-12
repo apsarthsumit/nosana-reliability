@@ -4,6 +4,7 @@ import { log } from "../log.js";
 import { runCanary, type CanaryClient } from "../nosana/canary.js";
 import type { NosanaClient } from "../nosana/client.js";
 import type { NosanaMarket } from "../nosana/types.js";
+import type { InflightTracker } from "../runtime/inflight.js";
 import { updateAllHostScores } from "../scoring/engine.js";
 
 export interface SchedulerDeps {
@@ -15,6 +16,7 @@ export interface SchedulerDeps {
   >;
   runCanaryFn?: typeof runCanary;
   now?: () => number;
+  inflight?: InflightTracker;
 }
 
 export interface TickResult {
@@ -23,13 +25,15 @@ export interface TickResult {
   failed: number;
   timedOut: number;
   errors: number;
-  skippedReason?: "rate-limit" | "no-markets" | "already-running";
+  skippedReason?: "rate-limit" | "no-markets" | "already-running" | "shutting-down";
 }
 
 export function createScheduler(deps: SchedulerDeps): {
   tick(): Promise<TickResult>;
   start(): void;
   stop(): void;
+  isBusy(): boolean;
+  waitUntilIdle(maxWaitMs: number): Promise<void>;
 } {
   let isRunning = false;
   let cursor = 0;
@@ -37,6 +41,16 @@ export function createScheduler(deps: SchedulerDeps): {
   const now = deps.now ?? Date.now;
 
   async function tick(): Promise<TickResult> {
+    if (deps.inflight && !deps.inflight.isAccepting()) {
+      return {
+        attempted: 0,
+        succeeded: 0,
+        failed: 0,
+        timedOut: 0,
+        errors: 0,
+        skippedReason: "shutting-down",
+      };
+    }
     if (isRunning) {
       return {
         attempted: 0,
@@ -102,6 +116,7 @@ export function createScheduler(deps: SchedulerDeps): {
               db: deps.db,
               config: deps.config,
               now,
+              inflight: deps.inflight,
             },
             market,
           );
@@ -156,5 +171,16 @@ export function createScheduler(deps: SchedulerDeps): {
     }
   }
 
-  return { tick, start, stop };
+  function isBusy(): boolean {
+    return isRunning;
+  }
+
+  async function waitUntilIdle(maxWaitMs: number): Promise<void> {
+    const started = Date.now();
+    while (isRunning && Date.now() - started < maxWaitMs) {
+      await new Promise((r) => setTimeout(r, 100));
+    }
+  }
+
+  return { tick, start, stop, isBusy, waitUntilIdle };
 }

@@ -36,7 +36,7 @@ describe("Router Logic & Service", () => {
     // Default ranking without preferred:
     // market_addr_1 (scored high) > market_addr_2 (scored low) > market_addr_3 (unscored).
     // market_addr_4 (COMMUNITY) is excluded.
-    const rankedDefault = rankMarkets(db, mockMarkets);
+    const rankedDefault = rankMarkets(db, mockMarkets, undefined, now);
     assert.deepEqual(
       rankedDefault.map((m) => m.address),
       ["market_addr_1", "market_addr_2", "market_addr_3"],
@@ -44,7 +44,7 @@ describe("Router Logic & Service", () => {
 
     // Ranking with preferred non-PREMIUM market (market_addr_4):
     // Preferred goes FIRST, then ranked PREMIUM markets.
-    const rankedPrefNonPremium = rankMarkets(db, mockMarkets, "market_addr_4");
+    const rankedPrefNonPremium = rankMarkets(db, mockMarkets, "market_addr_4", now);
     assert.deepEqual(
       rankedPrefNonPremium.map((m) => m.address),
       ["market_addr_4", "market_addr_1", "market_addr_2", "market_addr_3"],
@@ -52,12 +52,38 @@ describe("Router Logic & Service", () => {
 
     // Ranking with preferred unscored PREMIUM market (market_addr_3):
     // market_addr_3 goes FIRST even though unscored.
-    const rankedPrefUnscored = rankMarkets(db, mockMarkets, "market_addr_3");
+    const rankedPrefUnscored = rankMarkets(db, mockMarkets, "market_addr_3", now);
     assert.deepEqual(
       rankedPrefUnscored.map((m) => m.address),
       ["market_addr_3", "market_addr_1", "market_addr_2"],
     );
 
+    db.close();
+  });
+
+  it("rankMarkets ignores host scores older than 7 days", () => {
+    const db = openDb(":memory:");
+    const now = Date.now();
+    recordCanaryRun(db, {
+      hostId: "host_old",
+      market: "market_addr_1",
+      gpuType: "NVIDIA RTX 4090",
+      status: "success",
+      durationMs: 1000,
+      error: null,
+      jobId: "j-old",
+      createdAt: now - 8 * 24 * 60 * 60 * 1000,
+    });
+    updateAllHostScores(db, now - 8 * 24 * 60 * 60 * 1000, 90000);
+    // Score exists but last_updated is stale relative to ranking clock.
+    db.prepare(`UPDATE host_scores SET last_updated = ?`).run(now - 8 * 24 * 60 * 60 * 1000);
+
+    const ranked = rankMarkets(db, mockMarkets, undefined, now);
+    // Stale score is ignored, so market_addr_1 is treated as unscored and stays in original order with other unscored markets.
+    assert.deepEqual(
+      ranked.map((m) => m.address),
+      ["market_addr_1", "market_addr_2", "market_addr_3"],
+    );
     db.close();
   });
 
@@ -328,6 +354,62 @@ describe("HTTP POST /api/route endpoint", () => {
     });
     assert.equal(resBadTimeout.statusCode, 400);
 
+    const resNoImage = await app.inject({
+      method: "POST",
+      url: "/api/route",
+      headers: { authorization: "Bearer correct-router-token" },
+      payload: {
+        jobDefinition: {
+          version: "0.1",
+          type: "container",
+          ops: [{ type: "container/run", id: "op1", args: {} }],
+        },
+      },
+    });
+    assert.equal(resNoImage.statusCode, 400);
+
+    db.close();
+  });
+
+  it("HTTP: 429 when a route is already in flight", async () => {
+    const db = openDb(":memory:");
+    let release!: () => void;
+    const hung = new Promise<void>((r) => {
+      release = r;
+    });
+    const client: any = {
+      listMarkets: async () => mockMarkets,
+      submitJob: async (input: any) => {
+        await hung;
+        return { id: "dep_busy", name: input.name, market: input.market, status: "created" };
+      },
+      listDeploymentJobs: async (id: string) => [
+        { job: "job_busy", deployment: id, market: "market_addr_1", node: "node_1", state: "COMPLETED", time_start: 0 },
+      ],
+      getJob: async (addr: string) => ({ address: addr, node: "node_1", market: "market_addr_1", state: 2, jobStatus: "success" }),
+      stopDeployment: async () => {},
+    };
+
+    const app = buildServer({ db, client, config: testConfig });
+    const first = app.inject({
+      method: "POST",
+      url: "/api/route",
+      headers: { authorization: "Bearer correct-router-token" },
+      payload: { jobDefinition: sampleJobDef },
+    });
+
+    await new Promise((r) => setTimeout(r, 20));
+    const second = await app.inject({
+      method: "POST",
+      url: "/api/route",
+      headers: { authorization: "Bearer correct-router-token" },
+      payload: { jobDefinition: sampleJobDef },
+    });
+    assert.equal(second.statusCode, 429);
+
+    release();
+    const firstRes = await first;
+    assert.equal(firstRes.statusCode, 200);
     db.close();
   });
 

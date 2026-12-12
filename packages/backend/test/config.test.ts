@@ -58,6 +58,7 @@ test("PORT rejects non-integer strings '12abc', '1.5', and values below min 1", 
   assert.throws(() => loadConfig({ PORT: "1.5" }), /PORT/);
   assert.throws(() => loadConfig({ PORT: "0" }), /PORT/);
   assert.equal(loadConfig({ PORT: "8080" }).port, 8080);
+  assert.throws(() => loadConfig({ PORT: "65536" }), /PORT/);
 });
 
 test("CANARY_DEADLINE_SECONDS enforces min 10 rule", () => {
@@ -65,14 +66,16 @@ test("CANARY_DEADLINE_SECONDS enforces min 10 rule", () => {
   assert.throws(() => loadConfig({ CANARY_DEADLINE_SECONDS: "5" }), /CANARY_DEADLINE_SECONDS/);
   assert.equal(loadConfig({ CANARY_DEADLINE_SECONDS: "10" }).canaryDeadlineSeconds, 10);
   assert.equal(loadConfig({ CANARY_DEADLINE_SECONDS: "120" }).canaryDeadlineSeconds, 120);
+  assert.throws(() => loadConfig({ CANARY_DEADLINE_SECONDS: "901" }), /CANARY_DEADLINE_SECONDS/);
 });
 
 test("ROUTER_API_TOKEN and ROUTER_ATTEMPT_TIMEOUT_SECONDS parsing", () => {
   const config = loadConfig({
-    ROUTER_API_TOKEN: "my-router-token",
+    ROUTER_API_TOKEN: "my-router-token-ok",
     ROUTER_ATTEMPT_TIMEOUT_SECONDS: "300",
   });
-  assert.equal(config.routerToken, "my-router-token");
+  assert.equal(config.routerToken, "my-router-token-ok");
+  assert.throws(() => loadConfig({ ROUTER_API_TOKEN: "short" }), /ROUTER_API_TOKEN/);
   assert.equal(config.routerAttemptTimeoutSeconds, 300);
 
   assert.throws(

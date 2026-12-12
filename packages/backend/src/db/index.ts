@@ -37,7 +37,29 @@ export function openDb(path: string): Db {
   db.pragma("journal_mode = WAL");
   db.pragma("foreign_keys = ON");
   db.exec(SCHEMA_SQL);
+  // One-time backfill so upgraded DBs still count recent completed canaries
+  // toward the hourly budget. After this, submissions are written at create time.
+  const subCount = db.prepare(`SELECT COUNT(*) AS n FROM canary_submissions`).get() as { n: number };
+  if (subCount.n === 0) {
+    db.prepare(
+      `INSERT INTO canary_submissions (id, deployment_id, market, created_at)
+       SELECT 'legacy-' || id, job_id, market, created_at FROM canary_runs`,
+    ).run();
+  }
   return db;
+}
+
+/** Count a submitted canary toward the hourly spend cap as soon as create succeeds. */
+export function recordCanarySubmission(
+  db: Db,
+  row: { deploymentId: string; market: string; createdAt?: number },
+): string {
+  const id = randomUUID();
+  db.prepare(
+    `INSERT INTO canary_submissions (id, deployment_id, market, created_at)
+     VALUES (?, ?, ?, ?)`,
+  ).run(id, row.deploymentId, row.market, row.createdAt ?? Date.now());
+  return id;
 }
 
 /**
@@ -77,6 +99,6 @@ export function getHost(db: Db, id: string): HostRow | undefined {
 }
 
 export function countCanariesSince(db: Db, sinceMs: number): number {
-  const row = db.prepare(`SELECT COUNT(*) AS n FROM canary_runs WHERE created_at >= ?`).get(sinceMs) as { n: number };
+  const row = db.prepare(`SELECT COUNT(*) AS n FROM canary_submissions WHERE created_at >= ?`).get(sinceMs) as { n: number };
   return row.n;
 }

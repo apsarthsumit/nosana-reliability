@@ -117,7 +117,7 @@ When a canary execution exceeds `CANARY_DEADLINE_SECONDS`, the system handles ho
 The scheduler enforces hourly spending caps before running market probes:
 
 1. At the start of a tick, the system counts total canary runs executed in the past hour using `countCanariesSince(db, now - 3600000)`.
-2. Available budget is computed: `budget = MAX_CANARIES_PER_HOUR - runsInPastHour`.
+2. Available budget is computed from submissions recorded at deployment-create time: `budget = MAX_CANARIES_PER_HOUR - submissionsInPastHour`. A crash after create still consumes budget.
 3. If `budget <= 0`, the tick aborts immediately with `skippedReason: "rate-limit"`.
 4. If `budget > 0`, the tick selects up to `Math.min(budget, availableMarkets)` markets using a round-robin cursor across target markets.
 5. Concurrent tick executions are prevented by an internal `isRunning` lock. If a tick is triggered while a previous tick is running, it exits with `skippedReason: "already-running"`.

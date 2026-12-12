@@ -1,9 +1,13 @@
+import { loadEnvFiles } from "./load-env.js";
 import { loadConfig } from "./config.js";
 import { openDb } from "./db/index.js";
 import { log, setLogLevel } from "./log.js";
 import { NosanaClient } from "./nosana/client.js";
 import { createScheduler } from "./scheduler/canary-scheduler.js";
 import { buildServer } from "./api/server.js";
+import { InflightTracker, RouteGuard } from "./runtime/inflight.js";
+
+loadEnvFiles([".env", "../../.env"]);
 
 async function main() {
   const config = loadConfig();
@@ -31,30 +35,34 @@ async function main() {
     apiKey: config.nosanaApiKey,
   });
 
-  const scheduler = createScheduler({ client, db, config });
+  const inflight = new InflightTracker();
+  const routeGuard = new RouteGuard();
+  const scheduler = createScheduler({ client, db, config, inflight });
+  let startupTimer: ReturnType<typeof setTimeout> | null = null;
 
   if (config.nosanaApiKey) {
     scheduler.start();
     log.info("Canary scheduler started");
-    // First live canary: do not wait a full interval before the initial probe.
     const startupTickDelayMs = 2_000;
-    setTimeout(() => {
+    startupTimer = setTimeout(() => {
+      if (!inflight.isAccepting()) return;
       scheduler.tick().catch((err) =>
         log.error("startup canary tick failed", { error: String(err) }),
       );
-    }, startupTickDelayMs).unref();
+    }, startupTickDelayMs);
+    startupTimer.unref();
     log.info("startup canary tick scheduled", { delayMs: startupTickDelayMs });
   } else {
     log.warn("nosanaApiKey not set, canaries disabled and API is read-only");
   }
 
-  const app = buildServer({ db, client, config });
+  const app = buildServer({ db, client, config, inflight, routeGuard });
 
   await app.listen({ port: config.port, host: "0.0.0.0" });
   log.info(`Server listening on port ${config.port}`);
 
   let isShuttingDown = false;
-  async function shutdown(reason: string, exitCode = 0, maxWaitMs = 10000) {
+  async function shutdown(reason: string, exitCode = 0, maxWaitMs = 30000) {
     if (isShuttingDown) return;
     isShuttingDown = true;
     log.info(`Received ${reason}, shutting down...`);
@@ -66,7 +74,21 @@ async function main() {
     timer.unref();
 
     try {
+      inflight.stopAccepting();
+      if (startupTimer) clearTimeout(startupTimer);
       scheduler.stop();
+
+      const ids = inflight.list();
+      for (const id of ids) {
+        await client.stopDeployment(id).catch((e) =>
+          log.error("failed to stop in-flight deployment on shutdown", {
+            deployment: id,
+            error: String(e),
+          }),
+        );
+      }
+
+      await scheduler.waitUntilIdle(Math.max(5_000, maxWaitMs - 5_000));
       await app.close();
       db.close();
     } catch (err) {
@@ -82,14 +104,14 @@ async function main() {
 
   process.on("uncaughtException", (err) => {
     log.error("Uncaught exception", { error: err });
-    shutdown("uncaughtException", 1, 5000).catch(() => process.exit(1));
+    shutdown("uncaughtException", 1, 15000).catch(() => process.exit(1));
   });
 
   process.on("SIGINT", () => {
-    shutdown("SIGINT", 0, 10000).catch(() => process.exit(0));
+    shutdown("SIGINT", 0, 30000).catch(() => process.exit(0));
   });
   process.on("SIGTERM", () => {
-    shutdown("SIGTERM", 0, 10000).catch(() => process.exit(0));
+    shutdown("SIGTERM", 0, 30000).catch(() => process.exit(0));
   });
 }
 

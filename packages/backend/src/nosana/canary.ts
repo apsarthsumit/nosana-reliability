@@ -1,7 +1,8 @@
 import { randomUUID } from "node:crypto";
-import { recordCanaryRun, type CanaryStatus, type Db } from "../db/index.js";
+import { recordCanaryRun, recordCanarySubmission, type CanaryStatus, type Db } from "../db/index.js";
 import { log } from "../log.js";
 import type { Config } from "../config.js";
+import type { InflightTracker } from "../runtime/inflight.js";
 import type { NosanaClient } from "./client.js";
 import { JOB_STATE, type JobDefinition, type NosanaJob, type NosanaMarket } from "./types.js";
 
@@ -15,6 +16,7 @@ export interface CanaryDeps {
   now?: () => number;
   sleep?: (ms: number) => Promise<void>;
   pollIntervalMs?: number;
+  inflight?: InflightTracker;
 }
 
 export interface CanaryResult {
@@ -72,11 +74,18 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
     jobDefinition: buildCanaryJobDefinition(deps.config.canaryImage),
     timeoutMinutes,
   });
+  recordCanarySubmission(deps.db, {
+    deploymentId: deployment.id,
+    market: market.address,
+    createdAt: startedAt,
+  });
+  deps.inflight?.add(deployment.id);
   log.info("canary submitted", { deployment: deployment.id, market: market.slug });
 
   let jobAddress: string | null = null;
   let node: string | null = null;
   let finished = false;
+  let succeeded = false;
 
   try {
     while (now() - startedAt < deadlineMs) {
@@ -112,6 +121,7 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
       node = job?.node ?? node;
       const ok = job !== null && job.state === JOB_STATE.COMPLETED && (job.jobStatus ?? job.jobResult?.status) === "success";
       status = ok ? "success" : "failed";
+      succeeded = ok;
       if (!ok) error = describeFailure(job);
     }
 
@@ -137,12 +147,13 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
     log.info("canary finished", { deployment: deployment.id, status, host: node, durationMs });
     return result;
   } finally {
-    // Always stop anything that did not finish cleanly so a stuck canary stops costing credits.
-    if (!finished) {
+    // Stop failed/timeout/crash paths so replicas stop spending. Successful canaries are left as-is.
+    if (!succeeded) {
       await deps.client.stopDeployment(deployment.id).catch((e) =>
         log.error("failed to stop canary deployment", { deployment: deployment.id, error: String(e) }),
       );
     }
+    deps.inflight?.remove(deployment.id);
   }
 }
 

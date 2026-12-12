@@ -1,6 +1,7 @@
 import type { Db } from "../db/index.js";
 import type { Config } from "../config.js";
 import type { RouterClient } from "../router/service.js";
+import type { InflightTracker, RouteGuard } from "../runtime/inflight.js";
 
 /** Client surface required by markets + route handlers. */
 export type ApiClient = RouterClient;
@@ -9,6 +10,8 @@ export interface ServerDeps {
   db: Db;
   client: ApiClient;
   config: Config;
+  inflight?: InflightTracker;
+  routeGuard?: RouteGuard;
 }
 
 export function parseOptionalInt(

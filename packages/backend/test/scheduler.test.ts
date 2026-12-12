@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { openDb, recordCanaryRun } from "../src/db/index.js";
+import { openDb, recordCanaryRun, recordCanarySubmission } from "../src/db/index.js";
 import { type CanaryResult } from "../src/nosana/canary.js";
 import { NosanaApiError } from "../src/nosana/client.js";
 import type { NosanaMarket } from "../src/nosana/types.js";
@@ -41,14 +41,9 @@ describe("canary scheduler", () => {
     const config = { ...baseConfig, maxCanariesPerHour: 3 };
 
     for (let i = 0; i < 3; i++) {
-      recordCanaryRun(db, {
-        hostId: `host-${i}`,
+      recordCanarySubmission(db, {
+        deploymentId: `dep-${i}`,
         market: "m1",
-        gpuType: "GPU",
-        status: "success",
-        durationMs: 100,
-        error: null,
-        jobId: `job-${i}`,
         createdAt: nowMs - 1000,
       });
     }

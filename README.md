@@ -53,6 +53,8 @@ pnpm dev:backend
 # or: docker compose up -d --build
 ```
 
+`pnpm dev:backend` loads `.env` from the repo root automatically.
+
 When `NOSANA_API_KEY` is set, the scheduler starts and runs **one canary tick about 2 seconds after startup**, then continues on `CANARY_INTERVAL_MINUTES`. Watch logs for `canary submitted` / `canary finished`.
 
 ### 3. Health check
@@ -101,7 +103,8 @@ curl -s -X POST http://localhost:3001/api/route \
 
 - Stop the backend (`Ctrl+C` or `docker compose down`) so the scheduler cannot submit more canaries.
 - Unset or clear `NOSANA_API_KEY` / `ROUTER_API_TOKEN` before restarting if you only want read-only mode.
-- Non-success router attempts call `stopDeployment`; canary timeouts also stop their deployments. The Nosana platform still enforces each deployment’s `timeoutMinutes` ceiling if a local stop fails.
+- Non-success router attempts and non-success canaries call `stopDeployment`. On SIGTERM/SIGINT the process stops accepting new work and tries to stop in-flight deployments. The Nosana platform still enforces each deployment’s `timeoutMinutes` ceiling if a local stop fails.
+- **Do not expose port 3001 publicly.** Bind or firewall the backend to localhost / a private network. `POST /api/route` spends credits; a leaked token is enough to submit jobs.
 
 `CANARY_INTERVAL_MINUTES` accepts any integer ≥ 1 (including values like 7 or 25).
 
@@ -138,16 +141,16 @@ Note: If `NOSANA_API_KEY` is not supplied in the environment, the background can
 | --- | --- | --- |
 | `NOSANA_API_KEY` | (undefined) | Nosana API key for submitting deployments. Optional for read-only mode. |
 | `NOSANA_API_URL` | `https://api.nosana.com` | Base URL for the Nosana REST API. |
-| `CANARY_INTERVAL_MINUTES` | `10` | Interval in minutes between scheduled canary ticks (any integer ≥ 1). A first tick also runs ~2s after startup when an API key is set. |
-| `MAX_CANARIES_PER_HOUR` | `20` | Hard cap on the maximum number of canary jobs submitted within any rolling 60-minute window (minimum: 1). |
-| `CANARY_DEADLINE_SECONDS` | `90` | Maximum duration in seconds allowed for a canary job to finish before timing out (minimum: 10). |
+| `CANARY_INTERVAL_MINUTES` | `10` | Interval in minutes between scheduled canary ticks (1–1440). A first tick also runs ~2s after startup when an API key is set. |
+| `MAX_CANARIES_PER_HOUR` | `20` | Hard cap on submitted canaries in any rolling 60-minute window (1–120). Counted as soon as a deployment is created. |
+| `CANARY_DEADLINE_SECONDS` | `90` | Maximum duration in seconds allowed for a canary job to finish before timing out (10–900). |
 | `CANARY_IMAGE` | `docker.io/library/alpine:3.20` | Container image executed during canary runs. |
 | `CANARY_MARKETS` | (empty) | Comma-separated list of market slugs to probe. If empty, defaults to probing all `PREMIUM` markets. |
 | `DATABASE_PATH` | `./data/reliability.db` | File path for the SQLite database. |
-| `PORT` | `3001` | HTTP server listening port (minimum: 1). |
+| `PORT` | `3001` | HTTP server listening port (1–65535). Do not expose this port on the public internet. |
 | `LOG_LEVEL` | `info` | Logging detail level (`debug`, `info`, `warn`, `error`). |
-| `ROUTER_API_TOKEN` | (undefined) | Secret Bearer token required to authorize `POST /api/route`. If unset, routing is disabled. |
-| `ROUTER_ATTEMPT_TIMEOUT_SECONDS` | `600` | Maximum wall-clock seconds allowed per market deployment attempt in the fallback router (minimum: 30). |
+| `ROUTER_API_TOKEN` | (undefined) | Secret Bearer token required to authorize `POST /api/route` (minimum 16 characters). If unset, routing is disabled. |
+| `ROUTER_ATTEMPT_TIMEOUT_SECONDS` | `600` | Maximum wall-clock seconds allowed per market deployment attempt (30–7200). Local polling never exceeds the request/platform `timeoutMinutes`. |
 
 ## API Reference
 
@@ -279,10 +282,11 @@ Submits a container job using market fallback routing based on reliability score
   }
   ```
 - Errors:
-  - 400 Bad Request: Missing or invalid request body properties (`jobDefinition`, `timeoutMinutes`, or `market`).
+  - 400 Bad Request: Missing or invalid request body properties (`jobDefinition` ops need `type` + `args.image`, max 8 ops; `timeoutMinutes`; or `market`).
   - 401 Unauthorized: Missing or invalid Bearer token.
+  - 429 Too Many Requests: Another routed job is already running, or the process exceeded 10 authenticated route requests in the last hour.
   - 502 Bad Gateway: Job execution failed across all target market attempts.
-  - 503 Service Unavailable: Router disabled due to missing `ROUTER_API_TOKEN` or `NOSANA_API_KEY`.
+  - 503 Service Unavailable: Router disabled due to missing `ROUTER_API_TOKEN` or `NOSANA_API_KEY`, or the server is shutting down.
 
 ## Cost Control Notes
 
@@ -295,6 +299,8 @@ Additionally, every submitted deployment calculates a platform-side ceiling (`ti
 ## Security Notes
 
 - The routing endpoint `POST /api/route` requires authentication using a Bearer token matching `ROUTER_API_TOKEN`. Token validation uses constant-time string comparison (`timingSafeEqual`) to prevent timing attacks.
+- `/api/route` allows one in-flight job and at most 10 authenticated requests per rolling hour in this process.
+- **Port 3001 should not be publicly exposed.** Put it behind a private network or reverse proxy.
 - The `NOSANA_API_KEY` is maintained strictly on the backend server and is never exposed in API responses or sent to the web dashboard.
 - Ensure `.env` is omitted from version control repositories to prevent credential exposure.
 - All read endpoints (`/api/health`, `/api/hosts`, `/api/hosts/:id`, `/api/markets`) are unauthenticated and configured with open CORS headers (`access-control-allow-origin: *`) to enable frontend integration.

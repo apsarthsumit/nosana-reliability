@@ -71,6 +71,25 @@ test("a finished job reporting failure is recorded as failed with its errors", a
   assert.equal(getHost(db, "hostB")!.successful_runs, 0);
 });
 
+test("a finished failed canary stops the deployment", async () => {
+  const { deps, stopped } = setup({
+    polls: [[dj("COMPLETED", "hostB")]],
+    job: { address: "job1", node: "hostB", market: market.address, state: 2, jobStatus: "failed", jobResult: { errors: ["image pull failed"] } },
+  });
+  await runCanary(deps, market);
+  assert.deepEqual(stopped, ["dep1"]);
+});
+
+test("successful submit is counted toward the hourly budget immediately", async () => {
+  const { deps, db } = setup({
+    polls: [[dj("COMPLETED", "hostA")]],
+    job: { address: "job1", node: "hostA", market: market.address, state: 2, jobStatus: "success" },
+  });
+  await runCanary(deps, market);
+  const n = (db.prepare(`SELECT COUNT(*) AS n FROM canary_submissions`).get() as { n: number }).n;
+  assert.equal(n, 1);
+});
+
 test("stuck in the queue: timeout with NO host attributed, and the deployment is stopped", async () => {
   const { deps, db, stopped } = setup({ polls: [[dj("QUEUED", null)]] });
   const r = await runCanary(deps, market);

@@ -30,6 +30,14 @@ CREATE TABLE IF NOT EXISTS host_scores (
   reliability_score REAL   -- 0 to 100
 );
 
+CREATE TABLE IF NOT EXISTS canary_submissions (
+  id TEXT PRIMARY KEY,
+  deployment_id TEXT,
+  market TEXT,
+  created_at INTEGER
+);
+
 CREATE INDEX IF NOT EXISTS idx_canary_runs_host_created ON canary_runs (host_id, created_at);
 CREATE INDEX IF NOT EXISTS idx_canary_runs_created ON canary_runs (created_at);
+CREATE INDEX IF NOT EXISTS idx_canary_submissions_created ON canary_submissions (created_at);
 `;

@@ -2,6 +2,7 @@ import { randomUUID } from "node:crypto";
 import type { Db } from "../db/index.js";
 import type { Config } from "../config.js";
 import { log } from "../log.js";
+import type { InflightTracker } from "../runtime/inflight.js";
 import type { NosanaClient } from "../nosana/client.js";
 import { NosanaApiError } from "../nosana/client.js";
 import {
@@ -49,6 +50,7 @@ export interface RouteDeps {
   sleep?: (ms: number) => Promise<void>;
   now?: () => number;
   pollIntervalMs?: number;
+  inflight?: InflightTracker;
 }
 
 /**
@@ -56,7 +58,9 @@ export interface RouteDeps {
  * The Nosana deployments API accepts a target market address rather than a specific individual host ID.
  * Therefore, market ranking evaluates and averages the host_scores for hosts whose last canary run was in that market.
  */
-export function rankMarkets(db: Db, markets: NosanaMarket[], preferred?: string): NosanaMarket[] {
+const SCORE_MAX_AGE_MS = 7 * 24 * 60 * 60 * 1000;
+
+export function rankMarkets(db: Db, markets: NosanaMarket[], preferred?: string, nowMs = Date.now()): NosanaMarket[] {
   // Step 1: Filter to ONLY PREMIUM markets unless preferred specifies a non-premium market address
   const filtered = markets.filter(
     (m) => m.type === "PREMIUM" || (preferred !== undefined && m.address === preferred),
@@ -75,8 +79,8 @@ export function rankMarkets(db: Db, markets: NosanaMarket[], preferred?: string)
       SELECT AVG(hs.reliability_score) AS mean_score
       FROM hosts h
       JOIN host_scores hs ON h.id = hs.host_id
-      WHERE h.market = ? AND hs.reliability_score IS NOT NULL
-    `).get(m.address) as { mean_score: number | null } | undefined;
+      WHERE h.market = ? AND hs.reliability_score IS NOT NULL AND hs.last_updated >= ?
+    `).get(m.address, nowMs - SCORE_MAX_AGE_MS) as { mean_score: number | null } | undefined;
 
     const meanScore = row?.mean_score;
     if (typeof meanScore === "number" && !isNaN(meanScore)) {
@@ -126,10 +130,10 @@ export async function routeJob(
   const pollMs = deps.pollIntervalMs ?? 3_000;
 
   const attemptTimeoutSec = deps.config.routerAttemptTimeoutSeconds ?? 600;
-  const attemptTimeoutMs = attemptTimeoutSec * 1000;
-
   const defaultTimeoutMinutes = Math.max(1, Math.ceil(attemptTimeoutSec / 60) + 1);
   const timeoutMinutes = req.timeoutMinutes ?? defaultTimeoutMinutes;
+  // Never poll longer than the platform is allowed to run the deployment.
+  const attemptTimeoutMs = Math.min(attemptTimeoutSec * 1000, timeoutMinutes * 60_000);
 
   let allMarkets: NosanaMarket[] = [];
   try {
@@ -170,6 +174,7 @@ export async function routeJob(
         jobDefinition: req.jobDefinition,
         timeoutMinutes,
       });
+      deps.inflight?.add(deployment.id);
     } catch (err: any) {
       const durationMs = now() - startedAt;
       const errMsg = err?.message ? String(err.message) : String(err);
@@ -257,6 +262,7 @@ export async function routeJob(
     attempts.push(attempt);
 
     if (status === "success") {
+      deps.inflight?.remove(deployment.id);
       return { ok: true, attempts, final: attempt };
     }
 
@@ -264,6 +270,7 @@ export async function routeJob(
     await deps.client.stopDeployment(deployment.id).catch((e) =>
       log.error("failed to stop router deployment", { deployment: deployment.id, error: String(e) }),
     );
+    deps.inflight?.remove(deployment.id);
   }
 
   const lastAttempt = attempts.length > 0 ? (attempts[attempts.length - 1] ?? null) : null;

@@ -73,6 +73,8 @@ For each target market:
 
 - **Attempt Timeout**: Configured via `ROUTER_ATTEMPT_TIMEOUT_SECONDS` (default: 600 seconds, minimum: 30 seconds). Governs the maximum polling duration per market attempt.
 - **Platform Timeout**: Calculated as whole minutes: `Math.max(1, Math.ceil(attemptTimeoutSec / 60) + 1)` or overridden by `timeoutMinutes` (1 to 120 minutes) in the request body.
+- Local polling stops at the earlier of the attempt timeout and `timeoutMinutes * 60` seconds, so the router does not wait longer than the platform allows the job to run.
+- `POST /api/route` allows one in-flight request and 10 authenticated requests per rolling hour. Port 3001 should not be publicly exposed.
 
 ## Error Handling
 
