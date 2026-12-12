@@ -143,7 +143,7 @@ Note: If `NOSANA_API_KEY` is not supplied in the environment, the background can
 | `NOSANA_API_URL` | `https://api.nosana.com` | Base URL for the Nosana REST API. |
 | `CANARY_INTERVAL_MINUTES` | `10` | Interval in minutes between scheduled canary ticks (1–1440). A first tick also runs ~2s after startup when an API key is set. |
 | `MAX_CANARIES_PER_HOUR` | `20` | Hard cap on submitted canaries in any rolling 60-minute window (1–120). Counted as soon as a deployment is created. |
-| `CANARY_DEADLINE_SECONDS` | `90` | Maximum duration in seconds allowed for a canary job to finish before timing out (10–900). |
+| `CANARY_DEADLINE_SECONDS` | `90` | Local polling deadline in seconds before a canary is abandoned (10–900). Nosana credit-paid jobs require a platform timeout of at least 3000 seconds, so canaries submit a 3600-second platform timeout and call `stopDeployment` if this local deadline is hit. |
 | `CANARY_IMAGE` | `docker.io/library/alpine:3.20` | Container image executed during canary runs. |
 | `CANARY_MARKETS` | (empty) | Comma-separated list of market slugs to probe. If empty, defaults to probing all `PREMIUM` markets. |
 | `DATABASE_PATH` | `./data/reliability.db` | File path for the SQLite database. |
@@ -294,7 +294,7 @@ Canary executions consume real platform resources. Two environment parameters st
 - `CANARY_INTERVAL_MINUTES`: Sets the frequency of scheduler execution cycles.
 - `MAX_CANARIES_PER_HOUR`: Hard ceiling enforcing the maximum number of canary jobs created within any 60-minute window regardless of market count.
 
-Additionally, every submitted deployment calculates a platform-side ceiling (`timeoutMinutes`) passed to the Nosana API. If the local service process crashes or loses network connection before stopping an expired deployment, the platform automatically terminates the deployment when `timeoutMinutes` expires, providing a backstop against runaway credit consumption.
+Canary deployments use a 3600-second platform timeout because Nosana credit-paid jobs must be at least 3000 seconds. `CANARY_DEADLINE_SECONDS` is only the local wait; timeout and failed canaries still call `stopDeployment`. If the local process crashes or loses network connection before stopping, the platform timeout remains the backstop against runaway credit consumption.
 
 ## Security Notes
 

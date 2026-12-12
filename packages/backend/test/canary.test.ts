@@ -1,7 +1,13 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { openDb, getHost } from "../src/db/index.js";
-import { buildCanaryJobDefinition, runCanary, type CanaryClient } from "../src/nosana/canary.js";
+import {
+  buildCanaryJobDefinition,
+  CANARY_PLATFORM_TIMEOUT_MINUTES,
+  CANARY_PLATFORM_TIMEOUT_SECONDS,
+  runCanary,
+  type CanaryClient,
+} from "../src/nosana/canary.js";
 import type { DeploymentJob, NosanaJob, NosanaMarket } from "../src/nosana/types.js";
 
 const market: NosanaMarket = { address: "M".repeat(44), slug: "nvidia-5070", name: "NVIDIA 5070", type: "PREMIUM" };
@@ -10,9 +16,11 @@ function setup(opts: { polls: Array<DeploymentJob[]>; job?: NosanaJob; submitErr
   let t = 0;
   let poll = 0;
   const stopped: string[] = [];
+  const submittedTimeouts: number[] = [];
   const client: CanaryClient = {
-    submitJob: async () => {
+    submitJob: async (input) => {
       if (opts.submitError) throw opts.submitError;
+      submittedTimeouts.push(input.timeoutMinutes);
       return { id: "dep1", name: "n", market: market.address, status: "STARTING" };
     },
     listDeploymentJobs: async () => opts.polls[Math.min(poll++, opts.polls.length - 1)]!,
@@ -28,7 +36,7 @@ function setup(opts: { polls: Array<DeploymentJob[]>; job?: NosanaJob; submitErr
     sleep: async (ms: number) => void (t += ms),
     pollIntervalMs: 10_000,
   };
-  return { deps, db, stopped };
+  return { deps, db, stopped, submittedTimeouts };
 }
 
 const dj = (state: DeploymentJob["state"], node: string | null): DeploymentJob => ({
@@ -44,6 +52,17 @@ test("job definition is a single container op that echoes and exits", () => {
   const def = buildCanaryJobDefinition("alpine:3");
   assert.equal(def.ops.length, 1);
   assert.deepEqual(def.ops[0]!.args.cmd, ["sh", "-c", "echo canary-ok"]);
+});
+
+test("canary platform timeout meets Nosana's 3000s credit-job minimum", async () => {
+  const { deps, submittedTimeouts } = setup({
+    polls: [[dj("COMPLETED", "hostA")]],
+    job: { address: "job1", node: "hostA", market: market.address, state: 2, jobStatus: "success" },
+  });
+  await runCanary(deps, market);
+  assert.equal(CANARY_PLATFORM_TIMEOUT_SECONDS >= 3000, true);
+  assert.deepEqual(submittedTimeouts, [CANARY_PLATFORM_TIMEOUT_MINUTES]);
+  assert.equal(submittedTimeouts[0]! * 60 >= 3000, true);
 });
 
 test("success is recorded against the host and the deployment is not force-stopped", async () => {
@@ -91,12 +110,13 @@ test("successful submit is counted toward the hourly budget immediately", async 
 });
 
 test("stuck in the queue: timeout with NO host attributed, and the deployment is stopped", async () => {
-  const { deps, db, stopped } = setup({ polls: [[dj("QUEUED", null)]] });
+  const { deps, db, stopped, submittedTimeouts } = setup({ polls: [[dj("QUEUED", null)]] });
   const r = await runCanary(deps, market);
   assert.equal(r.status, "timeout");
   assert.equal(r.hostId, null);
   assert.match(r.error!, /never left the queue/);
   assert.equal((db.prepare(`SELECT COUNT(*) AS n FROM hosts`).get() as { n: number }).n, 0);
+  assert.deepEqual(submittedTimeouts, [CANARY_PLATFORM_TIMEOUT_MINUTES]);
   assert.deepEqual(stopped, ["dep1"]);
 });
 

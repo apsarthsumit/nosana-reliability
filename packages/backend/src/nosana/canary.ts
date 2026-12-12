@@ -49,6 +49,14 @@ export function buildCanaryJobDefinition(image: string): JobDefinition {
 const TERMINAL = new Set<string>(["COMPLETED", "STOPPED"]);
 
 /**
+ * Nosana credit-paid jobs must have a platform timeout of at least 3000 seconds.
+ * 60 minutes = 3600 seconds. Local polling still uses CANARY_DEADLINE_SECONDS
+ * and stopDeployment if the canary is abandoned early.
+ */
+export const CANARY_PLATFORM_TIMEOUT_MINUTES = 60;
+export const CANARY_PLATFORM_TIMEOUT_SECONDS = CANARY_PLATFORM_TIMEOUT_MINUTES * 60;
+
+/**
  * Run one canary against one market and record the outcome.
  *
  * Attribution rule: a canary that never left the queue is recorded with no
@@ -65,8 +73,9 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
   const deadlineMs = deps.config.canaryDeadlineSeconds * 1000;
 
   const startedAt = now();
-  // Platform-side ceiling in case our own stop call fails: whole minutes, >= 1, plus 1 spare.
-  const timeoutMinutes = Math.ceil(deps.config.canaryDeadlineSeconds / 60) + 1;
+  // Platform ceiling must satisfy Nosana's 3000s credit-job minimum.
+  // Local CANARY_DEADLINE_SECONDS still decides when we stop polling and call stopDeployment.
+  const timeoutMinutes = CANARY_PLATFORM_TIMEOUT_MINUTES;
 
   const deployment = await deps.client.submitJob({
     name: `canary-${market.slug}-${randomUUID().slice(0, 8)}`,
