@@ -57,19 +57,6 @@ export class NosanaClient {
     return this.request<NosanaJob>("GET", `/jobs/${encodeURIComponent(address)}`, { auth: false });
   }
 
-  /**
-   * Result of a finished job. The API exposes the node-reported result inline
-   * on the job record; node stdout lives behind ipfsResult.
-   */
-  async getJobResult(address: string): Promise<{ status: string | null; errors: unknown[]; ipfsResult: string | null }> {
-    const job = await this.getJob(address);
-    return {
-      status: job.jobStatus ?? job.jobResult?.status ?? null,
-      errors: job.jobResult?.errors ?? [],
-      ipfsResult: job.ipfsResult ?? null,
-    };
-  }
-
   // ---- authenticated writes ------------------------------------------
 
   /** Create and immediately start a one-replica deployment. Spends credits. */

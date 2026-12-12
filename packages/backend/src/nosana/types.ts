@@ -1,5 +1,5 @@
-// Shapes below are taken from https://api.nosana.com/api/openapi.json and from
-// live responses (checked 2026-12-11). Only the fields this project reads are typed.
+// Based on https://api.nosana.com/api/openapi.json and live responses.
+// Only the fields this project reads are typed.
 
 export interface NosanaMarket {
   address: string;
