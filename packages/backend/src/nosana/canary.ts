@@ -4,7 +4,8 @@ import { log } from "../log.js";
 import type { Config } from "../config.js";
 import type { InflightTracker } from "../runtime/inflight.js";
 import type { NosanaClient } from "./client.js";
-import { JOB_STATE, type JobDefinition, type NosanaJob, type NosanaMarket } from "./types.js";
+import { describeFailure, getJobSafe, isJobSuccess, TERMINAL_STATES } from "./job-outcome.js";
+import type { JobDefinition, NosanaMarket } from "./types.js";
 
 export type CanaryClient = Pick<NosanaClient, "submitJob" | "listDeploymentJobs" | "getJob" | "stopDeployment">;
 
@@ -46,12 +47,9 @@ export function buildCanaryJobDefinition(image: string): JobDefinition {
   };
 }
 
-const TERMINAL = new Set<string>(["COMPLETED", "STOPPED"]);
-
 /**
- * Nosana credit-paid jobs must have a platform timeout of at least 3000 seconds.
- * 60 minutes = 3600 seconds. Local polling still uses CANARY_DEADLINE_SECONDS
- * and stopDeployment if the canary is abandoned early.
+ * Nosana requires a platform timeout of at least 3000s for credit-paid jobs.
+ * CANARY_DEADLINE_SECONDS only controls how long we poll before stopping the deployment.
  */
 export const CANARY_PLATFORM_TIMEOUT_MINUTES = 60;
 export const CANARY_PLATFORM_TIMEOUT_SECONDS = CANARY_PLATFORM_TIMEOUT_MINUTES * 60;
@@ -73,15 +71,12 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
   const deadlineMs = deps.config.canaryDeadlineSeconds * 1000;
 
   const startedAt = now();
-  // Platform ceiling must satisfy Nosana's 3000s credit-job minimum.
-  // Local CANARY_DEADLINE_SECONDS still decides when we stop polling and call stopDeployment.
-  const timeoutMinutes = CANARY_PLATFORM_TIMEOUT_MINUTES;
 
   const deployment = await deps.client.submitJob({
     name: `canary-${market.slug}-${randomUUID().slice(0, 8)}`,
     market: market.address,
     jobDefinition: buildCanaryJobDefinition(deps.config.canaryImage),
-    timeoutMinutes,
+    timeoutMinutes: CANARY_PLATFORM_TIMEOUT_MINUTES,
   });
   recordCanarySubmission(deps.db, {
     deploymentId: deployment.id,
@@ -104,7 +99,7 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
         if (latest) {
           jobAddress = latest.job;
           node = latest.node ?? node;
-          if (TERMINAL.has(latest.state)) {
+          if (TERMINAL_STATES.has(latest.state)) {
             finished = true;
             break;
           }
@@ -126,9 +121,9 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
         ? `still not finished after ${deps.config.canaryDeadlineSeconds}s on node ${node}`
         : `never left the queue within ${deps.config.canaryDeadlineSeconds}s`;
     } else {
-      const job = await getJobSafe(deps.client, jobAddress!);
+      const job = await getJobSafe(deps.client, jobAddress);
       node = job?.node ?? node;
-      const ok = job !== null && job.state === JOB_STATE.COMPLETED && (job.jobStatus ?? job.jobResult?.status) === "success";
+      const ok = isJobSuccess(job);
       status = ok ? "success" : "failed";
       succeeded = ok;
       if (!ok) error = describeFailure(job);
@@ -156,7 +151,7 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
     log.info("canary finished", { deployment: deployment.id, status, host: node, durationMs });
     return result;
   } finally {
-    // Stop failed/timeout/crash paths so replicas stop spending. Successful canaries are left as-is.
+    // Successful canaries have already exited; everything else is stopped so it stops spending credits.
     if (!succeeded) {
       await deps.client.stopDeployment(deployment.id).catch((e) =>
         log.error("failed to stop canary deployment", { deployment: deployment.id, error: String(e) }),
@@ -164,20 +159,4 @@ export async function runCanary(deps: CanaryDeps, market: NosanaMarket): Promise
     }
     deps.inflight?.remove(deployment.id);
   }
-}
-
-async function getJobSafe(client: CanaryClient, address: string): Promise<NosanaJob | null> {
-  try {
-    return await client.getJob(address);
-  } catch (e) {
-    log.warn("could not fetch finished canary job", { address, error: String(e) });
-    return null;
-  }
-}
-
-function describeFailure(job: NosanaJob | null): string {
-  if (!job) return "job finished but its record could not be fetched";
-  const errs = job.jobResult?.errors ?? [];
-  if (errs.length > 0) return JSON.stringify(errs).slice(0, 500);
-  return `job ended with state=${job.state} status=${job.jobStatus ?? job.jobResult?.status ?? "unknown"}`;
 }

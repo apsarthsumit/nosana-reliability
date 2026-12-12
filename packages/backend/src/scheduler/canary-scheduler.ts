@@ -2,7 +2,7 @@ import type { Config } from "../config.js";
 import { countCanariesSince, type Db } from "../db/index.js";
 import { log } from "../log.js";
 import { runCanary, type CanaryClient } from "../nosana/canary.js";
-import type { NosanaClient } from "../nosana/client.js";
+import { NosanaApiError, type NosanaClient } from "../nosana/client.js";
 import type { NosanaMarket } from "../nosana/types.js";
 import type { InflightTracker } from "../runtime/inflight.js";
 import { updateAllHostScores } from "../scoring/engine.js";
@@ -84,7 +84,7 @@ export function createScheduler(deps: SchedulerDeps): {
       const allMarkets = await deps.client.listMarkets();
       let markets: NosanaMarket[];
 
-      if (deps.config.canaryMarkets && deps.config.canaryMarkets.length > 0) {
+      if (deps.config.canaryMarkets.length > 0) {
         markets = allMarkets.filter((m) => deps.config.canaryMarkets.includes(m.slug));
       } else {
         markets = allMarkets.filter((m) => m.type === "PREMIUM");
@@ -131,10 +131,8 @@ export function createScheduler(deps: SchedulerDeps): {
         } catch (err: unknown) {
           result.errors++;
           log.error("canary execution failed", { market: market.slug, error: String(err) });
-          const status = (err as any)?.status;
-          if (status === 401 || status === 402 || status === 403) {
-            break;
-          }
+          const status = err instanceof NosanaApiError ? err.status : null;
+          if (status === 401 || status === 402 || status === 403) break;
         }
       }
 
@@ -155,9 +153,6 @@ export function createScheduler(deps: SchedulerDeps): {
 
   function start(): void {
     if (intervalHandle) return;
-    // setInterval supports any integer minute interval (including 7, 25, etc.).
-    // The process entrypoint also fires one tick shortly after start so the first
-    // live canary does not wait a full interval.
     const intervalMs = deps.config.canaryIntervalMinutes * 60_000;
     intervalHandle = setInterval(() => {
       tick().catch((err) => log.error("tick error in scheduled execution", { error: String(err) }));
