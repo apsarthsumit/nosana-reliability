@@ -1,0 +1,16 @@
+{
+  "name": "nosana-reliability",
+  "private": true,
+  "version": "0.1.0",
+  "description": "Canary-based reliability scoreboard and fallback router for Nosana hosts",
+  "license": "MIT",
+  "packageManager": "pnpm@11.20.0",
+  "engines": { "node": ">=22" },
+  "scripts": {
+    "build": "pnpm -r build",
+    "typecheck": "pnpm -r typecheck",
+    "test": "pnpm --filter @nosana-reliability/backend test",
+    "dev:backend": "pnpm --filter @nosana-reliability/backend dev",
+    "dev:dashboard": "pnpm --filter @nosana-reliability/dashboard dev"
+  }
+}

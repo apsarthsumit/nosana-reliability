@@ -1,0 +1,15 @@
+node_modules/
+dist/
+.next/
+.env
+.env.*
+!.env.example
+data/*
+!data/.gitkeep
+*.db
+*.db-wal
+*.db-shm
+*.log
+*.tsbuildinfo
+.pnpm-store/
+.DS_Store

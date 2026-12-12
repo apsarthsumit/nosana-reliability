@@ -1,0 +1,6 @@
+packages:
+  - "packages/*"
+# better-sqlite3 compiles a native addon; esbuild (via tsx) downloads its binary.
+allowBuilds:
+  better-sqlite3: true
+  esbuild: true
