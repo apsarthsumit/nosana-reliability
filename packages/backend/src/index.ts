@@ -24,6 +24,7 @@ async function main() {
     canaryImage: config.canaryImage,
     canaryMarkets: config.canaryMarkets.length > 0 ? config.canaryMarkets : "all-PREMIUM",
     databasePath: config.databasePath,
+    host: config.host,
     port: config.port,
     logLevel: config.logLevel,
     routerAttemptTimeoutSeconds: config.routerAttemptTimeoutSeconds,
@@ -42,7 +43,7 @@ async function main() {
 
   if (config.nosanaApiKey) {
     scheduler.start();
-    log.info("Canary scheduler started");
+    log.info("canary scheduler started");
     const startupTickDelayMs = 2_000;
     startupTimer = setTimeout(() => {
       if (!inflight.isAccepting()) return;
@@ -53,22 +54,22 @@ async function main() {
     startupTimer.unref();
     log.info("startup canary tick scheduled", { delayMs: startupTickDelayMs });
   } else {
-    log.warn("nosanaApiKey not set, canaries disabled and API is read-only");
+    log.warn("NOSANA_API_KEY not set: canaries and router are disabled, API is read-only");
   }
 
   const app = buildServer({ db, client, config, inflight, routeGuard });
 
-  await app.listen({ port: config.port, host: "0.0.0.0" });
-  log.info(`Server listening on port ${config.port}`);
+  await app.listen({ port: config.port, host: config.host });
+  log.info("server listening", { host: config.host, port: config.port });
 
   let isShuttingDown = false;
   async function shutdown(reason: string, exitCode = 0, maxWaitMs = 30000) {
     if (isShuttingDown) return;
     isShuttingDown = true;
-    log.info(`Received ${reason}, shutting down...`);
+    log.info("shutting down", { reason });
 
     const timer = setTimeout(() => {
-      log.error("Shutdown timeout reached, forcing exit");
+      log.error("shutdown timed out, forcing exit");
       process.exit(exitCode);
     }, maxWaitMs);
     timer.unref();
@@ -92,18 +93,18 @@ async function main() {
       await app.close();
       db.close();
     } catch (err) {
-      log.error("Error during shutdown", { error: err });
+      log.error("error during shutdown", { error: err });
     } finally {
       process.exit(exitCode);
     }
   }
 
   process.on("unhandledRejection", (reason) => {
-    log.error("Unhandled rejection", { error: reason });
+    log.error("unhandled rejection", { error: reason });
   });
 
   process.on("uncaughtException", (err) => {
-    log.error("Uncaught exception", { error: err });
+    log.error("uncaught exception", { error: err });
     shutdown("uncaughtException", 1, 15000).catch(() => process.exit(1));
   });
 
@@ -116,6 +117,6 @@ async function main() {
 }
 
 main().catch((err) => {
-  log.error("Fatal error starting application", { error: String(err) });
+  log.error("fatal error starting application", { error: String(err) });
   process.exit(1);
 });

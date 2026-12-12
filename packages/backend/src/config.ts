@@ -7,6 +7,7 @@ export interface Config {
   canaryImage: string;
   canaryMarkets: string[];
   databasePath: string;
+  host: string;
   port: number;
   logLevel: "debug" | "info" | "warn" | "error";
   routerToken?: string | undefined;
@@ -102,6 +103,7 @@ export function loadConfig(env: Record<string, string | undefined> = process.env
       ? env.CANARY_MARKETS.split(",").map((s) => s.trim()).filter(Boolean)
       : [],
     databasePath: env.DATABASE_PATH?.trim() || "./data/reliability.db",
+    host: env.HOST?.trim() || "0.0.0.0",
     port: parseEnvInt(env.PORT, 3001, 1, "PORT", 65535),
     logLevel: parseLogLevel(env.LOG_LEVEL),
     routerToken: parseRouterToken(env.ROUTER_API_TOKEN),

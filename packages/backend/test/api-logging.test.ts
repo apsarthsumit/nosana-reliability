@@ -14,6 +14,7 @@ const mockConfig: Config = {
   canaryImage: "alpine:3.20",
   canaryMarkets: [],
   databasePath: ":memory:",
+  host: "127.0.0.1",
   port: 3001,
   logLevel: "info",
 };

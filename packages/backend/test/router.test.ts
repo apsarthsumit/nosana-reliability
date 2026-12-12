@@ -282,6 +282,7 @@ describe("HTTP POST /api/route endpoint", () => {
     canaryImage: "alpine:3.20",
     canaryMarkets: [],
     databasePath: ":memory:",
+    host: "127.0.0.1",
     port: 3001,
     logLevel: "error",
     routerToken: "correct-router-token",

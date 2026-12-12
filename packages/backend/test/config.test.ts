@@ -83,3 +83,8 @@ test("ROUTER_API_TOKEN and ROUTER_ATTEMPT_TIMEOUT_SECONDS parsing", () => {
     /ROUTER_ATTEMPT_TIMEOUT_SECONDS/,
   );
 });
+
+test("host defaults to 0.0.0.0 and can be overridden", () => {
+  assert.equal(loadConfig({}).host, "0.0.0.0");
+  assert.equal(loadConfig({ HOST: " 127.0.0.1 " }).host, "127.0.0.1");
+});
