@@ -1,283 +1,217 @@
 # Nosana Reliability Scoreboard and Fallback Router
 
-nosana-reliability is a service that periodically executes lightweight canary jobs on the Nosana network to monitor host node performance. It compiles canary execution results into host reliability scores stored in a local SQLite database. Using these scores, it provides a fallback router API that targets top-performing markets for job deployments.
+This service runs small canary jobs on Nosana markets on a schedule and records which host ran each one. From those results it computes a reliability score per host and stores it in SQLite. A fallback router uses the scores to rank markets, submits your job to the best one, and tries the next market if the attempt fails. A small dashboard shows the scoreboard.
 
-## Status and Limits
+## Read this first
 
-Canary runs and job routing submit real job deployments to the Nosana platform, which consumes real Nosana credits. Operating these features requires a Nosana API key configured with the `deployments:write` permission scope.
+- Canaries and routed jobs create real deployments and **spend Nosana credits**. You need an API key with the `deployments:write` scope.
+- Nosana deployments target a market, not a host. The router ranks markets by the average score of the hosts last seen in them. It cannot pin a job to one machine.
+- Scores come only from this service's own canaries, not from Nosana's Benchmarks API. A failed or timed-out canary is not always the host's fault, because queue timeouts and our own stops look the same in the data. Treat the scores as rough local measurements, and be careful with hosts that have only a few runs.
+- The client is written against the public Nosana REST API (markets, deployments, jobs). It has had limited live testing and no long-running production use.
 
-The Nosana deployments API accepts a target market address rather than an individual host node identifier. Consequently, the router ranks and selects markets based on the average reliability score of hosts active in each market, rather than routing directly to a specific host machine.
-
-Reliability scores are computed strictly from stored canary run history. Scores for hosts or markets with few canary samples may not accurately reflect long-term stability.
-
-This implementation has been constructed against the public Nosana REST API specification. Beyond standard public read operations, live traffic execution has not been verified against production network deployments.
-
-## Scoring
-
-Scores are based only on this service’s own canary jobs. They are not taken from the Nosana Benchmarks API or from raw network job states.
-
-A failed or timed-out canary is not necessarily the host’s or market’s fault. Client-side stops, queue timeouts, and early termination can look the same in the recorded result.
-
-Treat these scores as indicative local measurements, not official Nosana metrics.
-
-## Quick Start with Docker
-
-1. Copy the environment template file:
-   ```bash
-   cp .env.example .env
-   ```
-2. Start the services using Docker Compose:
-   ```bash
-   docker compose up -d --build
-   ```
-3. Access the web dashboard at `http://localhost:3000` and the backend API at `http://localhost:3001`.
-
-## First live canary / routed job
-
-Canaries and `POST /api/route` submit real Nosana deployments and **spend credits**. Use a key with `deployments:write` and keep first-test limits low.
-
-### 1. Conservative `.env` for a first test
+## Quick start with Docker
 
 ```bash
 cp .env.example .env
+docker compose up -d --build
 ```
 
-Set at least:
+The dashboard is at `http://localhost:3000` and the API at `http://localhost:3001`. Without `NOSANA_API_KEY` the service is read-only: no canaries run and the router returns 503.
 
-```env
-NOSANA_API_KEY=nos_your_key_here
-ROUTER_API_TOKEN=change-me-to-a-long-random-secret
-CANARY_INTERVAL_MINUTES=30
-MAX_CANARIES_PER_HOUR=2
-# Optional but recommended: probe a single PREMIUM market slug first
-# CANARY_MARKETS=your-premium-market-slug
-```
+## First live canary
 
-### 2. Start the backend
+Keep the limits low for the first run.
+
+1. Create `.env` from the template and set at least:
+
+   ```env
+   NOSANA_API_KEY=nos_your_key_here
+   ROUTER_API_TOKEN=change-me-to-a-long-random-secret
+   CANARY_INTERVAL_MINUTES=30
+   MAX_CANARIES_PER_HOUR=2
+   # Probing one PREMIUM market first is a good idea:
+   # CANARY_MARKETS=your-premium-market-slug
+   ```
+
+2. Start the backend with `pnpm install && pnpm dev:backend`, or use `docker compose up -d --build`. `pnpm dev:backend` reads `.env` from the repo root. With an API key set, the scheduler runs one tick about 2 seconds after startup and then every `CANARY_INTERVAL_MINUTES`. Look for `canary submitted` and `canary finished` in the logs.
+
+3. Check that it is up:
+
+   ```bash
+   curl -s http://localhost:3001/api/health
+   # {"ok":true,"canariesEnabled":true,"routerEnabled":true}
+   ```
+
+4. Look at the results, either in the dashboard or with:
+
+   ```bash
+   curl -s http://localhost:3001/api/hosts | jq .
+   curl -s http://localhost:3001/api/markets | jq .
+   ```
+
+5. Optionally, route a job:
+
+   ```bash
+   curl -s -X POST http://localhost:3001/api/route \
+     -H "Authorization: Bearer $ROUTER_API_TOKEN" \
+     -H "Content-Type: application/json" \
+     -d '{
+       "jobDefinition": {
+         "version": "0.1",
+         "type": "container",
+         "meta": { "trigger": "cli", "purpose": "live-test" },
+         "ops": [
+           {
+             "type": "container/run",
+             "id": "hello",
+             "args": {
+               "image": "docker.io/library/alpine:3.20",
+               "cmd": ["sh", "-c", "echo hello-from-router"]
+             }
+           }
+         ]
+       },
+       "timeoutMinutes": 5
+     }'
+   ```
+
+### Stopping spend
+
+- Stop the backend (`Ctrl+C` or `docker compose down`) and the scheduler stops submitting.
+- To restart in read-only mode, clear `NOSANA_API_KEY` and `ROUTER_API_TOKEN` first.
+- Any canary or routed attempt that does not succeed is stopped with `stopDeployment`. On SIGTERM or SIGINT the process stops taking new work and tries to stop whatever is still running. If a stop fails, Nosana still ends the deployment at its `timeoutMinutes` limit.
+
+## Local development
+
+You need Node.js 22 or newer and pnpm 11 or newer.
 
 ```bash
 pnpm install
+pnpm test           # backend tests
+pnpm typecheck      # both packages
 pnpm dev:backend
-# or: docker compose up -d --build
+pnpm dev:dashboard
 ```
 
-`pnpm dev:backend` loads `.env` from the repo root automatically.
-
-When `NOSANA_API_KEY` is set, the scheduler starts and runs **one canary tick about 2 seconds after startup**, then continues on `CANARY_INTERVAL_MINUTES`. Watch logs for `canary submitted` / `canary finished`.
-
-### 3. Health check
-
-```bash
-curl -s http://localhost:3001/api/health
-# {"ok":true,"canariesEnabled":true,"routerEnabled":true}
-```
-
-### 4. Confirm canary results
-
-```bash
-curl -s http://localhost:3001/api/hosts | jq .
-curl -s http://localhost:3001/api/markets | jq .
-```
-
-Or open the dashboard at `http://localhost:3000`.
-
-### 5. Submit a routed job (optional)
-
-```bash
-curl -s -X POST http://localhost:3001/api/route \
-  -H "Authorization: Bearer $ROUTER_API_TOKEN" \
-  -H "Content-Type: application/json" \
-  -d '{
-    "jobDefinition": {
-      "version": "0.1",
-      "type": "container",
-      "meta": { "trigger": "cli", "purpose": "live-test" },
-      "ops": [
-        {
-          "type": "container/run",
-          "id": "hello",
-          "args": {
-            "image": "docker.io/library/alpine:3.20",
-            "cmd": ["sh", "-c", "echo hello-from-router"]
-          }
-        }
-      ]
-    },
-    "timeoutMinutes": 5
-  }'
-```
-
-### 6. Stop spend
-
-- Stop the backend (`Ctrl+C` or `docker compose down`) so the scheduler cannot submit more canaries.
-- Unset or clear `NOSANA_API_KEY` / `ROUTER_API_TOKEN` before restarting if you only want read-only mode.
-- Non-success router attempts and non-success canaries call `stopDeployment`. On SIGTERM/SIGINT the process stops accepting new work and tries to stop in-flight deployments. The Nosana platform still enforces each deployment’s `timeoutMinutes` ceiling if a local stop fails.
-- **Do not expose port 3001 publicly.** Bind or firewall the backend to localhost / a private network. `POST /api/route` spends credits; a leaked token is enough to submit jobs.
-
-`CANARY_INTERVAL_MINUTES` accepts any integer ≥ 1 (including values like 7 or 25).
-
-## Local Development
-
-System requirements: Node.js (v22 or higher) and pnpm (v11 or higher).
-
-1. Install dependencies:
-   ```bash
-   pnpm install
-   ```
-2. Run test suites:
-   ```bash
-   pnpm test
-   ```
-3. Run type checking across packages:
-   ```bash
-   pnpm typecheck
-   ```
-4. Start the backend service in development mode:
-   ```bash
-   pnpm dev:backend
-   ```
-5. Start the dashboard in development mode:
-   ```bash
-   pnpm dev:dashboard
-   ```
-
-Note: If `NOSANA_API_KEY` is not supplied in the environment, the background canary scheduler remains disabled and all router endpoints return HTTP 503. The read-only API endpoints for host and market statistics remain fully accessible. See [First live canary / routed job](#first-live-canary--routed-job) before enabling writes.
-
-## Environment Variables
+## Environment variables
 
 | Variable | Default | Description |
 | --- | --- | --- |
-| `NOSANA_API_KEY` | (undefined) | Nosana API key for submitting deployments. Optional for read-only mode. |
-| `NOSANA_API_URL` | `https://api.nosana.com` | Base URL for the Nosana REST API. |
-| `CANARY_INTERVAL_MINUTES` | `10` | Interval in minutes between scheduled canary ticks (1–1440). A first tick also runs ~2s after startup when an API key is set. |
-| `MAX_CANARIES_PER_HOUR` | `20` | Hard cap on submitted canaries in any rolling 60-minute window (1–120). Counted as soon as a deployment is created. |
-| `CANARY_DEADLINE_SECONDS` | `90` | Local polling deadline in seconds before a canary is abandoned (10–900). Nosana credit-paid jobs require a platform timeout of at least 3000 seconds, so canaries submit a 3600-second platform timeout and call `stopDeployment` if this local deadline is hit. |
-| `CANARY_IMAGE` | `docker.io/library/alpine:3.20` | Container image executed during canary runs. |
-| `CANARY_MARKETS` | (empty) | Comma-separated list of market slugs to probe. If empty, defaults to probing all `PREMIUM` markets. |
-| `DATABASE_PATH` | `./data/reliability.db` | File path for the SQLite database. |
-| `PORT` | `3001` | HTTP server listening port (1–65535). Do not expose this port on the public internet. |
-| `LOG_LEVEL` | `info` | Logging detail level (`debug`, `info`, `warn`, `error`). |
-| `ROUTER_API_TOKEN` | (undefined) | Secret Bearer token required to authorize `POST /api/route` (minimum 16 characters). If unset, routing is disabled. |
-| `ROUTER_ATTEMPT_TIMEOUT_SECONDS` | `600` | Maximum wall-clock seconds allowed per market deployment attempt (30–7200). Local polling never exceeds the request/platform `timeoutMinutes`. |
+| `NOSANA_API_KEY` | (unset) | Nosana API key. Without it the service is read-only. |
+| `NOSANA_API_URL` | `https://api.nosana.com` | Base URL of the Nosana REST API. |
+| `CANARY_INTERVAL_MINUTES` | `10` | Minutes between canary ticks (1-1440). One more tick runs about 2s after startup when a key is set. |
+| `MAX_CANARIES_PER_HOUR` | `20` | Maximum canaries created in any rolling 60 minutes (1-120). A canary counts as soon as its deployment is created. |
+| `CANARY_DEADLINE_SECONDS` | `90` | How long to poll a canary before giving up and stopping it (10-900). The deployment itself gets a 3600s platform timeout, because Nosana requires at least 3000s for credit-paid jobs. |
+| `CANARY_IMAGE` | `docker.io/library/alpine:3.20` | Image the canary runs. |
+| `CANARY_MARKETS` | (empty) | Comma-separated market slugs to probe. Empty means all `PREMIUM` markets. |
+| `DATABASE_PATH` | `./data/reliability.db` | SQLite file. |
+| `HOST` | `0.0.0.0` | Address the HTTP server binds to. |
+| `PORT` | `3001` | HTTP port (1-65535). |
+| `LOG_LEVEL` | `info` | `debug`, `info`, `warn` or `error`. |
+| `ROUTER_API_TOKEN` | (unset) | Bearer token for `POST /api/route`, at least 16 characters. Without it routing is disabled. |
+| `ROUTER_ATTEMPT_TIMEOUT_SECONDS` | `600` | Longest the router waits on one market (30-7200). It never waits longer than the request's `timeoutMinutes`. |
 
-## API Reference
+## API reference
 
 ### `GET /api/health`
-Checks backend service availability and whether write features are configured.
 
-- Auth: None
-- Response (200):
-  ```json
-  { "ok": true, "canariesEnabled": false, "routerEnabled": false }
-  ```
-  `canariesEnabled` is true when `NOSANA_API_KEY` is set. `routerEnabled` is true when both `NOSANA_API_KEY` and `ROUTER_API_TOKEN` are set.
+No auth. Returns whether canaries and the router are enabled.
+
+```json
+{ "ok": true, "canariesEnabled": false, "routerEnabled": false }
+```
+
+`canariesEnabled` is true when `NOSANA_API_KEY` is set. `routerEnabled` needs both `NOSANA_API_KEY` and `ROUTER_API_TOKEN`.
 
 ### `GET /api/hosts`
-Returns a list of tracked host nodes sorted by reliability score in descending order.
 
-- Auth: None
-- Query Parameters:
-  - `gpu_type` (string, optional): Case-insensitive substring filter for GPU model.
-  - `limit` (integer, optional): Number of host records to return (1 to 500, default: 100).
-  - `min_runs` (integer, optional): Minimum total canary runs required for host inclusion (minimum: 0).
-- Response (200):
-  ```json
-  {
-    "hosts": [
-      {
-        "id": "node-address-1",
-        "gpuType": "NVIDIA RTX 4090",
-        "market": "market-address-1",
-        "firstSeen": 1710000000000,
-        "lastSeen": 1710086400000,
-        "totalRuns": 25,
-        "successfulRuns": 24,
-        "successRate24h": 0.96,
-        "successRate7d": 0.96,
-        "avgDurationMs": 14200,
-        "reliabilityScore": 91.5,
-        "lastUpdated": 1710086400000
-      }
-    ]
-  }
-  ```
-- Errors:
-  - 400 Bad Request: Invalid `limit` or `min_runs` parameter.
+No auth. Hosts sorted by reliability score, highest first.
+
+Query parameters, all optional:
+- `gpu_type`: case-insensitive substring match on the GPU name.
+- `limit`: 1 to 500, default 100.
+- `min_runs`: minimum total canary runs, 0 or more.
+
+```json
+{
+  "hosts": [
+    {
+      "id": "node-address-1",
+      "gpuType": "NVIDIA RTX 4090",
+      "market": "market-address-1",
+      "firstSeen": 1710000000000,
+      "lastSeen": 1710086400000,
+      "totalRuns": 25,
+      "successfulRuns": 24,
+      "successRate24h": 0.96,
+      "successRate7d": 0.96,
+      "avgDurationMs": 14200,
+      "reliabilityScore": 91.5,
+      "lastUpdated": 1710086400000
+    }
+  ]
+}
+```
+
+Returns 400 for an invalid `limit` or `min_runs`.
 
 ### `GET /api/hosts/:id`
-Retrieves detailed score breakdown and recent run history for a specific host node.
 
-- Auth: None
-- Path Parameters:
-  - `id` (string, required): Host node address identifier.
-- Response (200): Returns the host score object along with `recentRuns` containing up to 20 recent canary runs.
-- Errors:
-  - 404 Not Found: Host identifier not found in the database.
+No auth. The same fields as above for one host, plus `recentRuns` with up to 20 recent canary runs. Returns 404 if the host is unknown.
 
 ### `GET /api/markets`
-Retrieves market statistics including host counts, run statistics, and average reliability scores. Results from the Nosana API are cached in memory for 60 seconds.
 
-- Auth: None
-- Response (200):
-  ```json
-  {
-    "markets": [
-      {
-        "address": "market-address-1",
-        "slug": "rtx-4090-market",
-        "name": "NVIDIA RTX 4090",
-        "type": "PREMIUM",
-        "hostCount": 12,
-        "runs": 150,
-        "successRate": 0.98,
-        "avgScore": 88.4
-      }
-    ]
-  }
-  ```
-- Errors:
-  - 502 Bad Gateway: Failed to fetch market list from Nosana and no cached data exists.
+No auth. Per-market host count, run count, success rate and average score, over the last 7 days. The market list from Nosana is cached in memory for 60 seconds.
+
+```json
+{
+  "markets": [
+    {
+      "address": "market-address-1",
+      "slug": "rtx-4090-market",
+      "name": "NVIDIA RTX 4090",
+      "type": "PREMIUM",
+      "hostCount": 12,
+      "runs": 150,
+      "successRate": 0.98,
+      "avgScore": 88.4
+    }
+  ]
+}
+```
+
+Returns 502 if Nosana cannot be reached and nothing is cached.
 
 ### `POST /api/route`
-Submits a container job using market fallback routing based on reliability scores.
 
-- Auth: Bearer token matching `ROUTER_API_TOKEN`.
-- Request Body:
-  ```json
-  {
-    "jobDefinition": {
-      "version": "0.1",
-      "type": "container",
-      "meta": { "trigger": "cli" },
-      "ops": [
-        {
-          "type": "container/run",
-          "id": "task-1",
-          "args": { "image": "docker.io/library/alpine:3.20", "cmd": ["echo", "hello"] }
-        }
-      ]
-    },
-    "timeoutMinutes": 10,
-    "market": "market-address-1"
-  }
-  ```
-- Response (200 OK on success, 502 Bad Gateway on total failure):
-  ```json
-  {
-    "ok": true,
-    "attempts": [
+Requires `Authorization: Bearer <ROUTER_API_TOKEN>`. Submits a container job to the best-ranked market and falls back to the next one on failure, up to 3 markets. `market` is optional and puts that market (by address) first.
+
+```json
+{
+  "jobDefinition": {
+    "version": "0.1",
+    "type": "container",
+    "meta": { "trigger": "cli" },
+    "ops": [
       {
-        "market": "market-address-1",
-        "marketName": "NVIDIA RTX 4090",
-        "deploymentId": "deployment-uuid",
-        "jobId": "job-address",
-        "hostId": "node-address-1",
-        "status": "success",
-        "error": null,
-        "durationMs": 12500
+        "type": "container/run",
+        "id": "task-1",
+        "args": { "image": "docker.io/library/alpine:3.20", "cmd": ["echo", "hello"] }
       }
-    ],
-    "final": {
+    ]
+  },
+  "timeoutMinutes": 10,
+  "market": "market-address-1"
+}
+```
+
+Returns 200 with `ok: true` on success, or 502 with `ok: false` if every attempt failed. Either way the body lists each attempt:
+
+```json
+{
+  "ok": true,
+  "attempts": [
+    {
       "market": "market-address-1",
       "marketName": "NVIDIA RTX 4090",
       "deploymentId": "deployment-uuid",
@@ -287,33 +221,50 @@ Submits a container job using market fallback routing based on reliability score
       "error": null,
       "durationMs": 12500
     }
+  ],
+  "final": {
+    "market": "market-address-1",
+    "marketName": "NVIDIA RTX 4090",
+    "deploymentId": "deployment-uuid",
+    "jobId": "job-address",
+    "hostId": "node-address-1",
+    "status": "success",
+    "error": null,
+    "durationMs": 12500
   }
-  ```
-- Errors:
-  - 400 Bad Request: Missing or invalid request body properties (`jobDefinition` ops need `type` + `args.image`, max 8 ops; `timeoutMinutes`; or `market`).
-  - 401 Unauthorized: Missing or invalid Bearer token.
-  - 429 Too Many Requests: Another routed job is already running, or the process exceeded 10 authenticated route requests in the last hour.
-  - 502 Bad Gateway: Job execution failed across all target market attempts.
-  - 503 Service Unavailable: Router disabled due to missing `ROUTER_API_TOKEN` or `NOSANA_API_KEY`, or the server is shutting down.
+}
+```
 
-## Cost Control Notes
+Errors:
+- 400: bad request body. Each op needs a `type` and an `args.image`, and there can be at most 8 ops. `timeoutMinutes` must be an integer from 1 to 120, and `market` must be a string.
+- 401: missing or wrong token.
+- 429: a routed job is already running, or more than 10 route requests came in during the last hour.
+- 503: `ROUTER_API_TOKEN` or `NOSANA_API_KEY` is not set, or the server is shutting down.
 
-Canary executions consume real platform resources. Two environment parameters strictly control maximum spending:
-- `CANARY_INTERVAL_MINUTES`: Sets the frequency of scheduler execution cycles.
-- `MAX_CANARIES_PER_HOUR`: Hard ceiling enforcing the maximum number of canary jobs created within any 60-minute window regardless of market count.
+## Known gaps
 
-Canary deployments use a 3600-second platform timeout because Nosana credit-paid jobs must be at least 3000 seconds. `CANARY_DEADLINE_SECONDS` is only the local wait; timeout and failed canaries still call `stopDeployment`. If the local process crashes or loses network connection before stopping, the platform timeout remains the backstop against runaway credit consumption.
+- The router works per market because Nosana deployments cannot target a host.
+- Canaries run `echo` in an Alpine container. They measure scheduling and startup, not GPU performance.
+- The route limits (one job at a time, 10 per hour) and the list of running deployments live in memory, so run a single backend instance.
+- The read endpoints have no auth and allow any CORS origin.
+- The dashboard has an overview and a host list. There is no per-host page, even though `GET /api/hosts/:id` exists.
+- The hourly canary cap counts submissions stored in our own database. It is not a limit enforced by Nosana.
 
-## Security Notes
+## Cost control
 
-- The routing endpoint `POST /api/route` requires authentication using a Bearer token matching `ROUTER_API_TOKEN`. Token validation uses constant-time string comparison (`timingSafeEqual`) to prevent timing attacks.
-- `/api/route` allows one in-flight job and at most 10 authenticated requests per rolling hour in this process.
-- **Port 3001 should not be publicly exposed.** Put it behind a private network or reverse proxy.
-- The `NOSANA_API_KEY` is maintained strictly on the backend server and is never exposed in API responses or sent to the web dashboard.
-- Ensure `.env` is omitted from version control repositories to prevent credential exposure.
-- All read endpoints (`/api/health`, `/api/hosts`, `/api/hosts/:id`, `/api/markets`) are unauthenticated and configured with open CORS headers (`access-control-allow-origin: *`) to enable frontend integration.
+Two settings limit canary spend: `CANARY_INTERVAL_MINUTES` sets how often a tick runs, and `MAX_CANARIES_PER_HOUR` caps how many canaries can be created in any 60 minutes, however many markets there are.
 
-## Project Layout
+Canary deployments get a 3600s platform timeout. `CANARY_DEADLINE_SECONDS` is only how long we wait locally, and failed or timed-out canaries are stopped. If the process crashes or loses its connection before it can stop one, the platform timeout is what ends it.
+
+## Security
+
+- **Do not expose port 3001 publicly.** `docker compose` publishes it on `127.0.0.1` only. `POST /api/route` spends credits, so a leaked token is enough for someone to submit jobs. Keep the backend on a private network or behind a reverse proxy.
+- The route token is compared in constant time (`timingSafeEqual`).
+- `NOSANA_API_KEY` stays in the backend. It is never returned by the API or sent to the dashboard.
+- The read endpoints are unauthenticated and send `access-control-allow-origin: *`.
+- Keep `.env` out of version control.
+
+## Project layout
 
 ```
 .
@@ -325,16 +276,18 @@ Canary deployments use a 3600-second platform timeout because Nosana credit-paid
 │   │   ├── src/
 │   │   │   ├── api/             # Fastify REST API server and route handlers
 │   │   │   ├── db/              # SQLite database schema, connections, and queries
-│   │   │   ├── nosana/          # Nosana API client and canary execution logic
+│   │   │   ├── nosana/          # Nosana API client, canary execution, job outcome helpers
 │   │   │   ├── router/          # Fallback router service and market ranking
-│   │   │   ├── scheduler/       # Background cron scheduler for canaries
+│   │   │   ├── runtime/         # In-flight deployment tracking and route rate guard
+│   │   │   ├── scheduler/       # Interval scheduler for canaries
 │   │   │   ├── scoring/         # Host reliability scoring engine
 │   │   │   ├── config.ts        # Environment variable parsing and defaults
+│   │   │   ├── log.ts           # JSON logger with secret redaction
 │   │   │   └── index.ts         # Backend service entry point
 │   └── dashboard/               # Frontend dashboard application
-└── docs/                        # Technical architecture documentation
+└── docs/                        # Architecture, scoring and router documentation
 ```
 
 ## License
 
-This project is open-source software licensed under the [MIT License](LICENSE).
+MIT. See [LICENSE](LICENSE).
