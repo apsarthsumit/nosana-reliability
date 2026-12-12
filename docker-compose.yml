@@ -7,7 +7,7 @@ services:
       - path: .env
         required: false
     ports:
-      - "3001:3001"
+      - "127.0.0.1:3001:3001"
     volumes:
       - reliability-data:/app/data
     restart: unless-stopped
