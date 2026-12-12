@@ -12,6 +12,14 @@ Reliability scores are computed strictly from stored canary run history. Scores 
 
 This implementation has been constructed against the public Nosana REST API specification. Beyond standard public read operations, live traffic execution has not been verified against production network deployments.
 
+## Scoring
+
+Scores are based only on this service’s own canary jobs. They are not taken from the Nosana Benchmarks API or from raw network job states.
+
+A failed or timed-out canary is not necessarily the host’s or market’s fault. Client-side stops, queue timeouts, and early termination can look the same in the recorded result.
+
+Treat these scores as indicative local measurements, not official Nosana metrics.
+
 ## Quick Start with Docker
 
 1. Copy the environment template file:
