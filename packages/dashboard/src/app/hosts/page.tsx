@@ -1,31 +1,9 @@
 import Link from 'next/link';
 import { getHosts } from '../../lib/api';
 import { pct, seconds, relativeTime, shortenId } from '../../lib/format';
+import { ScoreBadge } from '../../components/ScoreBadge';
 
 export const dynamic = 'force-dynamic';
-
-function ScoreBadge({ score }: { score: number | null }) {
-  if (score === null || score === undefined) {
-    return (
-      <span className="badge badge-null">
-        — <small>unscored</small>
-      </span>
-    );
-  }
-
-  let colorClass = 'badge-red';
-  if (score >= 80) {
-    colorClass = 'badge-green';
-  } else if (score >= 50) {
-    colorClass = 'badge-amber';
-  }
-
-  return (
-    <span className={`badge ${colorClass}`}>
-      {score}
-    </span>
-  );
-}
 
 export default async function HostsPage(props: {
   searchParams: Promise<{ gpu?: string; min_runs?: string }>;
@@ -116,8 +94,8 @@ export default async function HostsPage(props: {
                   <td title={host.id}>
                     <code>{shortenId(host.id)}</code>
                   </td>
-                  <td>{host.gpuType}</td>
-                  <td>{host.market}</td>
+                  <td>{host.gpuType ?? '—'}</td>
+                  <td>{host.market ?? '—'}</td>
                   <td>
                     <ScoreBadge score={host.reliabilityScore} />
                   </td>

@@ -1,7 +1,7 @@
 export interface Host {
   id: string;
-  gpuType: string;
-  market: string;
+  gpuType: string | null;
+  market: string | null;
   firstSeen: number;
   lastSeen: number;
   totalRuns: number;
@@ -10,21 +10,7 @@ export interface Host {
   successRate7d: number | null;
   avgDurationMs: number | null;
   reliabilityScore: number | null;
-  lastUpdated: number;
-}
-
-export interface RecentRun {
-  id: string;
-  status: string;
-  durationMs: number | null;
-  error: string | null;
-  jobId: string;
-  createdAt: number;
-  market: string;
-}
-
-export interface HostDetail extends Host {
-  recentRuns: RecentRun[];
+  lastUpdated: number | null;
 }
 
 export interface Market {
@@ -89,12 +75,6 @@ export async function getHosts(params?: {
   const qs = query.toString();
   const url = `${baseUrl}/api/hosts${qs ? `?${qs}` : ''}`;
   return fetchJson<{ hosts: Host[] }>(url);
-}
-
-export async function getHost(id: string): Promise<ApiResult<HostDetail>> {
-  const baseUrl = getApiUrl();
-  const url = `${baseUrl}/api/hosts/${encodeURIComponent(id)}`;
-  return fetchJson<HostDetail>(url);
 }
 
 export async function getMarkets(): Promise<ApiResult<{ markets: Market[] }>> {

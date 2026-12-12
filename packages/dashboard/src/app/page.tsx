@@ -1,31 +1,9 @@
 import Link from 'next/link';
 import { getHosts, getMarkets } from '../lib/api';
 import { pct, seconds, relativeTime, shortenId } from '../lib/format';
+import { ScoreBadge } from '../components/ScoreBadge';
 
 export const dynamic = 'force-dynamic';
-
-function ScoreBadge({ score }: { score: number | null }) {
-  if (score === null || score === undefined) {
-    return (
-      <span className="badge badge-null">
-        — <small>unscored</small>
-      </span>
-    );
-  }
-
-  let colorClass = 'badge-red';
-  if (score >= 80) {
-    colorClass = 'badge-green';
-  } else if (score >= 50) {
-    colorClass = 'badge-amber';
-  }
-
-  return (
-    <span className={`badge ${colorClass}`}>
-      {score}
-    </span>
-  );
-}
 
 export default async function HomePage() {
   const now = Date.now();
@@ -60,11 +38,11 @@ export default async function HomePage() {
   return (
     <div>
       <h2>Dashboard Overview</h2>
-      
+
       <div className="explanation">
         <p>
-          Reliability scores and success rates are derived from lightweight canary benchmark jobs
-          executed across Nosana GPU compute nodes.
+          Scores come from small canary jobs this service runs on Nosana markets. They are local
+          measurements, not official Nosana metrics.
         </p>
       </div>
 
@@ -81,7 +59,7 @@ export default async function HomePage() {
         </div>
         <div className="card">
           <h3>Markets Probed</h3>
-          <div className="value">{marketsResult.ok ? markets.length : '—'}</div>
+          <div className="value">{marketsResult.ok ? markets.filter((m) => m.runs > 0).length : '—'}</div>
         </div>
         <div className="card">
           <h3>Overall 24h Success</h3>
@@ -121,7 +99,7 @@ export default async function HomePage() {
                     <td title={host.id}>
                       <code>{shortenId(host.id)}</code>
                     </td>
-                    <td>{host.gpuType}</td>
+                    <td>{host.gpuType ?? '—'}</td>
                     <td>
                       <ScoreBadge score={host.reliabilityScore} />
                     </td>
