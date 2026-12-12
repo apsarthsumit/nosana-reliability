@@ -1,5 +1,6 @@
 import type { FastifyInstance } from "fastify";
 import type { ServerDeps } from "../queries.js";
+import { log } from "../../log.js";
 import type { NosanaMarket } from "../../nosana/types.js";
 
 const CACHE_TTL_MS = 60_000;
@@ -16,6 +17,7 @@ export function registerMarketRoutes(app: FastifyInstance, deps: ServerDeps): vo
         cachedMarkets = await deps.client.listMarkets();
         lastFetchTime = now;
       } catch (err) {
+        log.warn("market list refresh failed", { error: String(err), serving: cachedMarkets ? "stale cache" : "nothing" });
         if (!cachedMarkets) {
           return reply.status(502).send({ error: "failed to fetch markets" });
         }
